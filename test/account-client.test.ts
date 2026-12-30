@@ -284,6 +284,22 @@ it('reports the sign-up limits an account service can return', async () => {
   }
 });
 
+it('keeps when an address has room again, and nothing else of a refusal', async () => {
+  const retryAt = 1800000000;
+  request.mockResolvedValueOnce(challenge()).mockResolvedValueOnce(reply({ error: 'address_limit', message: 'private', retryAt }, 429));
+  const refused = await signUpOnForge(signup).catch((error: unknown) => error);
+  expect(getForgeAccountErrorCode(refused)).toBe('address_limit');
+  expect(refused).toMatchObject({ retryAt });
+  expect(String(refused)).not.toContain('private');
+  // `verify` completes a sign-up and can be refused the same way.
+  request.mockResolvedValueOnce(reply({ error: 'address_limit', retryAt }, 429));
+  await expect(verifyForgeAccount({ ...signup, code: '12345678' })).rejects.toMatchObject({ retryAt });
+  for (const [error, value] of [['address_limit', '1800000000'], ['address_limit', -1], ['address_limit', 1.5], ['rate_limited', retryAt]] as const) {
+    request.mockResolvedValueOnce(challenge()).mockResolvedValueOnce(reply({ error, retryAt: value }, 429));
+    expect(await signUpOnForge(signup).catch((caught: unknown) => caught)).not.toMatchObject({ retryAt: expect.anything() });
+  }
+});
+
 it('passes the official vectors as published', async () => {
   const entry = new URL('../dist/index.js', import.meta.url);
   expect(existsSync(new URL('./worker.js', entry))).toBe(true);

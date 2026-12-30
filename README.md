@@ -24,6 +24,7 @@ const { privateKey } = await logInOnForge({ service, email, password });
 - **Default service.** An account exists only at the service that created it. Apps share accounts because they all start from `DEFAULT_ACCOUNT_SERVICE`, Forge RPC. Let people choose another service, and let a build name one.
 - **Sign-up check.** When discovery returns `antispam`, solve the Turnstile challenge for its `sitekey` and pass the token. The service has to allow your app's hostname.
 - **Errors.** `getForgeAccountErrorCode(error)` returns a stable code. Show your own text for the codes you handle and a general message for the rest. Never show the service's text.
+- **Sign-up limits.** A service can refuse a newcomer with `connection_restricted` (a VPN, proxy, Tor or datacenter address), `connection_check_unavailable` (it could not check the address; try again in a few minutes) or `address_limit` (the address already made its share of accounts). An `address_limit` error has `retryAt` when the service sent one, the Unix time in seconds when the address has room again: show `new Date(error.retryAt * 1000)` if it is there, and "try again later" if not. Do not retry any of them automatically.
 - **Without a service.** An app can also let people post with a key that stays on the device. That key does not sync.
 
 ## Bundling

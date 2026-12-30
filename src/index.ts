@@ -33,9 +33,12 @@ const errors = [
 export type ForgeAccountErrorCode = (typeof errors)[number];
 class AccountError extends Error {
   readonly code: ForgeAccountErrorCode;
-  constructor(code: ForgeAccountErrorCode) {
+  /** With `address_limit`: when the address has room for a new account again, in Unix seconds. */
+  readonly retryAt?: number;
+  constructor(code: ForgeAccountErrorCode, retryAt?: unknown) {
     super(code);
     this.code = code;
+    if (code === 'address_limit' && typeof retryAt === 'number' && Number.isSafeInteger(retryAt) && retryAt > 0) this.retryAt = retryAt;
   }
 }
 export function getForgeAccountErrorCode(error: unknown): ForgeAccountErrorCode {
@@ -209,7 +212,7 @@ async function fetchJson(url: string, options: RequestInit) {
     });
     const body: unknown = await response.json();
     if (!isObject(body)) throw new AccountError('request_failed');
-    if (!response.ok) throw new AccountError(getForgeAccountErrorCode(body.error ? { code: body.error } : undefined));
+    if (!response.ok) throw new AccountError(getForgeAccountErrorCode(body.error ? { code: body.error } : undefined), body.retryAt);
     return { status: response.status, body };
   } catch (error) {
     if (error instanceof AccountError) throw error;
