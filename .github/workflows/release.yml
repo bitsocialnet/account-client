@@ -5,6 +5,15 @@ on:
     workflows: ["CI"]
     types: ["completed"]
     branches: [master]
+  # Publishes a version that is already tagged but never reached npm, because the publish step failed
+  # after release-it pushed the tag. The release job cannot be run again for it: master has moved to the
+  # release commit, so its "commit CI tested" check skips.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to publish to npm, for example v0.1.1"
+        required: true
+        type: string
 
 # One release job at a time, so two CI runs finishing close together cannot bump, tag and publish over
 # each other. queue: max keeps every waiting run instead of only the newest: CI runs can finish out of
@@ -18,7 +27,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' }}
     permissions:
       contents: write
       id-token: write
@@ -103,4 +112,64 @@ jobs:
         # npm 12.0.0 fails `publish --provenance` with MODULE_NOT_FOUND for 'sigstore'
         # (packaging regression: the tarball no longer bundles it where libnpmpublish can
         # resolve it). Pin to npm 11 (trusted publishing needs >= 11.5.1) until npm 12 is fixed.
+        run: npx --yes npm@11 publish --access public --provenance
+
+  publish-tag:
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check the tag is a version tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::$TAG is not a version tag such as v0.1.1"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          registry-url: 'https://registry.npmjs.org'
+
+      # The tag must be a release this workflow made: package.json at the tag carries the same version.
+      # A version npm already has is left alone, so running this twice does nothing the second time.
+      - name: Check the version is tagged and not on npm
+        id: version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "::error::package.json at $TAG says $VERSION"
+            exit 1
+          fi
+          STATUS=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$NAME/$VERSION")
+          if [ "$STATUS" = "200" ]; then
+            echo "$NAME@$VERSION is already on npm"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          elif [ "$STATUS" = "404" ]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::npm answered $STATUS for $NAME@$VERSION; not publishing without knowing"
+            exit 1
+          fi
+
+      - run: npm ci
+        if: steps.version.outputs.publish == 'true'
+      - run: npm test
+        if: steps.version.outputs.publish == 'true'
+
+      - name: Publish to npm
+        if: steps.version.outputs.publish == 'true'
+        # Same npm 11 pin as the release job.
         run: npx --yes npm@11 publish --access public --provenance
